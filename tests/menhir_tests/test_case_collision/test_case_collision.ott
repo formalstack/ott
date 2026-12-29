@@ -4,10 +4,14 @@ indexvar index, i ::=
 
 grammar
 
-tag, T :: 'tag_' ::=
+tag, T, _d, _ott_k :: 'tag_' ::=
+  {{ pp-params (_d'0 ^^ string "x") }}
+  {{ pp d Tag_x = d }}
+  {{ pp-raw d Tag_x = string "Tag_" ^^ d }}
   | x :: :: x
 
-ty, t :: 'ty_' ::= {{ menhir-start }}
+ty, t, pp_rawk_ty :: 'ty_' ::= {{ menhir-start }} {{ pp-params _d'0 }}
+  | names T _d0 _ott_k pp_rawk_ty :: :: names
   | unit    :: :: unit
   | sum T t :: :: sum
   | sums ( </ Ti ti // i /> ) :: :: sums

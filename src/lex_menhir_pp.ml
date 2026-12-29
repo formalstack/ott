@@ -474,8 +474,10 @@ let menhir_semantic_value_id_of_list es =
 let pp_pp_raw_name ntmvr =
   "pp_raw_" ^ ntmvr
 
-let pp_pp_raw_k_name ntmvr =
-  "pp_rawk_" ^ ntmvr
+let direct_raw r =
+  not (has_hom "pp-raw-k" r.rule_homs) &&
+  (has_hom "pp-raw" r.rule_homs ||
+   List.exists (fun p -> has_hom "pp-raw" p.prod_homs) r.rule_ps)
 
 let pp_pp_json_name ntmvr =
   "pp_json_" ^ ntmvr
@@ -503,6 +505,18 @@ let pp_params r =
       
 
             
+(* Apostrophes are escaped in semantic value names, but pp-params may
+   introduce arbitrary OCaml bindings. Avoid those names as well. *)
+let rec raw_id xd stem =
+  let id = stem ^ "'" in
+  let used r =
+    match List.assoc_opt "pp-params" r.rule_homs with
+    | None -> false
+    | Some hs ->
+        try ignore (Str.search_forward (Str.regexp_string id) (string_of_hom_spec hs) 0); true
+        with Not_found -> false in
+  if List.exists used xd.xd_rs then raw_id xd id else id
+
 (* construct all the data we need, for parsing and pretty printing,
 from an element of an ott production *)
 
@@ -515,16 +529,17 @@ type element_data = {
     pp_json_rhs : string option;  (* None for terminals *)
   }
 
-(* Each child passes its document to the continuation in tail position. *)
-let pp_raw_tuple name elements =
+let pp_raw_tuple xd name elements =
+  let k = raw_id xd "_ott_k" in
   let args = Auxl.option_map (fun e -> e.pp_raw_rhs) elements in
   match args with
-  | [] -> "_ott_k (" ^ name ^ ")"
+  | [] -> k ^ " (" ^ name ^ ")"
   | _ ->
       let prefix = if name = "" then "" else name ^ " ^^ " in
-      let docs = List.mapi (fun i _ -> "_d" ^ string_of_int i) args in
+      let doc = raw_id xd "_d" in
+      let docs = List.mapi (fun i _ -> doc ^ string_of_int i) args in
       List.fold_right2 (fun arg doc body -> arg ^ " (fun " ^ doc ^ " -> " ^ body ^ ")")
-        args docs ("_ott_k (" ^ prefix ^ "PPrint.parens (" ^ String.concat " ^^ PPrint.comma ^^ " docs ^ "))")
+        args docs (k ^ " (" ^ prefix ^ "PPrint.parens (" ^ String.concat " ^^ PPrint.comma ^^ " docs ^ "))")
 
 let pp_json_key s = "\\\"" ^ s ^ "\\\""
 
@@ -588,6 +603,10 @@ and element_data_of_element xd ts (allow_lists:bool) (indent_nonterms:bool) (no_
       let actual_rule = Auxl.rule_of_ntr_nonprimary xd actual_ntr in
       let params = pp_params actual_rule in
       let pp_arg = params ^ " " ^ svi in
+      let pp_raw_rhs =
+        let name = pp_pp_raw_name actual_ntr in
+        if direct_raw actual_rule then raw_id xd "_ott_leaf" ^ " (" ^ name ^ pp_arg ^ ")"
+        else raw_id xd name ^ pp_arg in
       let actual_semantic_action = 
         match runtime_check with
         | Some check -> Some ("(if " ^ check ^ " " ^ svi ^ " then " ^ svi ^ " else raise Parsing.Parse_error)")
@@ -595,7 +614,7 @@ and element_data_of_element xd ts (allow_lists:bool) (indent_nonterms:bool) (no_
       { semantic_value_id = Some svi;
         grammar_body      = menhir_nonterminal_id_of_ntr actual_ntr;
         semantic_action   = actual_semantic_action;
-        pp_raw_rhs        = Some (pp_pp_raw_k_name actual_ntr ^ pp_arg);
+        pp_raw_rhs        = Some pp_raw_rhs;
         pp_json_rhs       = Some (
                                 (if no_json_key then
                                   ""
@@ -615,7 +634,7 @@ and element_data_of_element xd ts (allow_lists:bool) (indent_nonterms:bool) (no_
       { semantic_value_id = Some svi;
         grammar_body      = token_of_metavarroot ts mvr;
         semantic_action   = Some svi;
-        pp_raw_rhs        = Some ("_ott_leaf (" ^ pp_pp_raw_name mvr ^ " " ^ svi ^ ")");
+        pp_raw_rhs        = Some (raw_id xd "_ott_leaf" ^ " (" ^ pp_pp_raw_name mvr ^ " " ^ svi ^ ")");
         pp_json_rhs       = Some ( "string \"" ^ pp_json_key (Grammar_pp.pp_plain_metavar mv) ^ " : \" ^^ " ^ pp_pp_json_name mvr ^ " " ^ svi);
         pp_pretty_rhs     = pp_pretty_rhs_if_not_suppressed mvd.mvd_rep (pp_pp_name mvr ^ " " ^ svi); }
 (*        pp_raw_rhs        = Some (" string \"\\\"\" ^^ string " ^ svi ^ " ^^ string \"\\\"\"");
@@ -676,7 +695,8 @@ and element_data_of_element xd ts (allow_lists:bool) (indent_nonterms:bool) (no_
       let list_map rhs = "List.map (function "^pat^" -> "^rhs^") " ^ svi in
       
       let pp_raw_rhs =
-        "_ott_list (fun " ^ pat ^ " _ott_k -> " ^ pp_raw_tuple "" element_data ^ ") " ^ svi in
+        Printf.sprintf "%s (fun %s %s -> %s) %s" (raw_id xd "_ott_list") pat
+          (raw_id xd "_ott_k") (pp_raw_tuple xd "" element_data) svi in
 
       let pp_json_rhs = 
         let rhs_data = Auxl.option_map (function x-> x.pp_json_rhs) element_data in
@@ -1028,58 +1048,53 @@ let pp_pp_raw_prod aux xd ts r p =
     | Some _ -> "PPrint.brackets (string (pp_raw_l " ^ ott_menhir_loc ^ ")) ^^ "
     | None -> "" in
   let name = loc ^ "string \"" ^ String.capitalize_ascii p.prod_name ^ "\"" in
-  "| " ^ pp_pattern_prod r p aux elements ^ " -> " ^ pp_raw_tuple name elements ^ "\n"
+  "| " ^ pp_pattern_prod r p aux elements ^ " -> " ^ pp_raw_tuple xd name elements ^ "\n"
 
 (* A recursive wrapper can forward its continuation with, for example,
-   {{ pp-raw-k e = pp_rawk_expr e.data }}. Ordinary pp-raw homs still
+   {{ pp-raw-k e = pp_raw_expr' e.data }}. Ordinary pp-raw homs still
    return a document directly. *)
 let pp_pp_raw_rule yo generate_aux_info xd ts r =
   if suppress_rule yo r then None else
   let name = pp_pp_raw_name r.rule_ntr_name in
-  let raw = pp_pp_raw_k_name r.rule_ntr_name in
+  let raw = raw_id xd name in
   let args = pp_params r ^ " x" in
   let entry = name ^ args ^ " = " ^ raw ^ args ^ " (fun d -> d)\n" in
   let custom hs = Grammar_pp.pp_hom_spec (Menhir yo) xd hs in
   match Auxl.hom_spec_for_hom_name "pp-raw" r.rule_homs,
         Auxl.hom_spec_for_hom_name "pp-raw-k" r.rule_homs with
   | Some _, Some _ -> Auxl.error (Some r.rule_loc) "specify only one of pp-raw and pp-raw-k"
-  | Some hs, None ->
-      Some (name ^ " " ^ custom hs ^ "\nand " ^ raw ^ args ^ " _ott_k = _ott_k (" ^ name ^ args ^ ")\n\n")
+  | Some hs, None -> Some (name ^ " " ^ custom hs ^ "\n\n")
   | None, Some hs -> Some (entry ^ "and " ^ raw ^ " " ^ custom hs ^ "\n\n")
   | None, None when r.rule_phantom -> Some (name ^ "_default \n\n")
   | None, None ->
       let aux = generate_aux_info_for_rule generate_aux_info r in
-      let prod p (cases, overrides) =
-        if suppress_prod yo p || p.prod_sugar then cases, overrides else
+      let prod p =
+        if suppress_prod yo p || p.prod_sugar then "" else
         match Auxl.hom_spec_for_hom_name "pp-raw" p.prod_homs with
-        | None -> pp_pp_raw_prod aux xd ts r p :: cases, overrides
-        | Some hs ->
-            let case = "| " ^ String.capitalize_ascii p.prod_name ^ " " ^ custom hs ^ "\n" in
-            cases, case :: overrides in
-      let cases, overrides = List.fold_right prod r.rule_ps ([], []) in
-      let generated = String.concat "" cases in
-      (* A production hom supplies a whole match arm. Keep its pattern and
-         result in the direct printer, even if the arm has a guard. *)
-      let direct, fallback = match overrides with
-        | [] -> entry, ""
-        | _ ->
-            name ^ args ^ " = let _ott_k d = d in match x with\n" ^ generated ^ String.concat "" overrides,
-            "| _ -> _ott_k (" ^ name ^ args ^ ")\n" in
-      Some (direct ^ "and " ^ raw ^ args ^ " _ott_k = match x with\n" ^ generated ^ fallback ^ "\n")
+        | None -> pp_pp_raw_prod aux xd ts r p
+        | Some hs -> "| " ^ String.capitalize_ascii p.prod_name ^ " " ^ custom hs ^ "\n" in
+      let body = "match x with\n" ^ String.concat "" (List.map prod r.rule_ps) in
+      let k = raw_id xd "_ott_k" in
+      let direct = name ^ args ^ " = let " ^ k ^ " d = d in " ^ body in
+      (* A production hom can supply an arbitrary match arm. Keep the whole
+         match in source order. A pp-params binder needn't be an expression. *)
+      if direct_raw r then Some (direct ^ "\n") else
+      let entry = if has_hom "pp-params" r.rule_homs then direct else entry in
+      Some (entry ^ "and " ^ raw ^ args ^ " " ^ k ^ " = " ^ body ^ "\n")
 
 let pp_pp_raw_metavar_defns_and_rules yo generate_aux_info xd ts mds rs =
-  {|let _ott_leaf d k = k d
+  Printf.sprintf {|let %s d k = k d
 
-let _ott_list f xs k =
+let %s f xs k =
   let rec go doc = function
     | [] -> k (PPrint.brackets doc)
     | x :: xs -> f x (fun d -> go (doc ^^ PPrint.semi ^^ d) xs)
   in
   match xs with
-  | [] -> k (PPrint.brackets empty)
+  | [] -> k (PPrint.brackets PPrint.empty)
   | x :: xs -> f x (fun d -> go d xs)
 
-let rec |}
+let rec |} (raw_id xd "_ott_leaf") (raw_id xd "_ott_list")
   ^ String.concat "and "
       ((Auxl.option_map (pp_pp_raw_metavar_defn yo generate_aux_info xd ts) mds)
        @ (Auxl.option_map (pp_pp_raw_rule yo generate_aux_info xd ts) rs))

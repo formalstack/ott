@@ -6,15 +6,19 @@ module PP = Test_case_collision_parser_pp
 
 let _parse_ty : Lexing.lexbuf -> ty = Parser.ty_start Lexer.token
 
-let _pp_ty : ty -> PPrint.document = PP.pp_ty
+let _pp_ty : ty -> PPrint.document = PP.pp_ty PPrint.empty
+let pp_raw_ty = PP.pp_raw_ty PPrint.empty
 
 let () =
   let item = Tag_x, Ty_unit in
   let buf = Buffer.create 64 in
-  PPrint.ToBuffer.compact buf (PP.pp_raw_ty (Ty_sums [item; item]));
+  PPrint.ToBuffer.compact buf (pp_raw_ty (Ty_sums [item; item]));
   assert (Buffer.contents buf = "Ty_sums([(Tag_x,Ty_unit);(Tag_x,Ty_unit)])");
+  Buffer.clear buf;
+  PPrint.ToBuffer.compact buf (pp_raw_ty (Ty_names (Tag_x, Tag_x, Tag_x, Ty_unit)));
+  assert (Buffer.contents buf = "Ty_names(Tag_x,Tag_x,Tag_x,Ty_unit)");
   let rec nest n t =
     if n = 0 then t else nest (n - 1) (Ty_sum (Tag_x, Ty_sums [Tag_x, t]))
   in
-  ignore (PP.pp_raw_ty (nest 20000 Ty_unit));
-  ignore (PP.pp_raw_ty (Ty_sums (List.init 20000 (fun _ -> item))))
+  ignore (pp_raw_ty (nest 20000 Ty_unit));
+  ignore (pp_raw_ty (Ty_sums (List.init 20000 (fun _ -> item))))
