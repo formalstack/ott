@@ -648,6 +648,25 @@ and element_data_of_element xd ts (allow_lists:bool) (indent_nonterms:bool) (no_
       let svi = required_semantic_value_id "Lang_list" semantic_value_id in
       let element_svis = Auxl.option_map (function x -> x.semantic_value_id) element_data in      
 
+      let pat = "(" ^ String.concat "," element_svis ^ ")" in
+      (* Use Menhir's pair combinators unless a local rule shadows them. *)
+      let available name = not (List.exists (fun r -> r.rule_ntr_name = name) xd.xd_rs) in
+      let item, action =
+        match element_data, element_svis with
+        | [], _ -> raise (Failure "unexpected empty list form")
+        | [x], _ -> x.grammar_body, svi
+        | [x; y], [_; _] when available "pair" ->
+            Printf.sprintf "pair(%s,%s)" x.grammar_body y.grammar_body, svi
+        | [x; sep; y], [_; _] when sep.semantic_value_id = None && available "separated_pair" ->
+            Printf.sprintf "separated_pair(%s,%s,%s)" x.grammar_body sep.grammar_body y.grammar_body, svi
+        | _ ->
+            let args = List.map (fun x -> x.grammar_body) element_data in
+            let tuple = Printf.sprintf "tuple%d(%s)" (List.length args) (String.concat "," args) in
+            let arg x = match x.semantic_value_id with Some id -> id | None -> "()" in
+            let ids = List.map arg element_data in
+            if ids = element_svis then tuple, svi
+            else tuple, Printf.sprintf "List.map (function (%s) -> %s) %s" (String.concat "," ids) pat svi in
+
       let body = 
         let list_grammar_constructor body = 
           let terminal_option = 
@@ -670,27 +689,7 @@ and element_data_of_element xd ts (allow_lists:bool) (indent_nonterms:bool) (no_
           | (2,None)   -> "nonempty2_list(" ^ body ^ ")"
           | (_,_)      -> Auxl.error None ("unexpected length in pp_menhir_element") 
         in
-        let body0 = 
-          (match element_data with
-          | [] -> raise (Failure "unexpected empty list form")
-          | [x] -> x.grammar_body;
-          | _ -> 
-              Printf.sprintf "tuple%d(%s)" (List.length element_data) (String.concat "," (List.map (function x->x.grammar_body) element_data))) in
-        list_grammar_constructor body0 in
-      
-      let pat = "(" ^ String.concat "," element_svis ^")" in
-      let action = 
-        (* if need be (but not otherwise) project out unit elements from terminals within list *)
-        if List.exists (function x-> x.semantic_value_id = None)  element_data  then 
-          let pat =
-            String.concat ","
-              (List.map
-                 (function x -> match x.semantic_value_id with Some svi->svi | None->"()")
-                 element_data) in
-          let rhs = String.concat "," element_svis in
-          "List.map (function ("^pat^") -> ("^rhs^")) "^svi
-        else 
-          svi  in
+        list_grammar_constructor item in
 
       let list_map rhs = "List.map (function "^pat^" -> "^rhs^") " ^ svi in
       

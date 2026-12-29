@@ -15,3 +15,5 @@ ty, t, pp_rawk_ty :: 'ty_' ::= {{ menhir-start }} {{ pp-params _d'0 }}
   | unit    :: :: unit
   | sum T t :: :: sum
   | sums ( </ Ti ti // i /> ) :: :: sums
+  | fields ( </ Ti : ti // i /> ) :: :: fields
+  | triples ( </ Ti : ti , t1i // i /> ) :: :: triples

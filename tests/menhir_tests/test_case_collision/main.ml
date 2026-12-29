@@ -17,6 +17,10 @@ let () =
   Buffer.clear buf;
   PPrint.ToBuffer.compact buf (pp_raw_ty (Ty_names (Tag_x, Tag_x, Tag_x, Ty_unit)));
   assert (Buffer.contents buf = "Ty_names(Tag_x,Tag_x,Tag_x,Ty_unit)");
+  let parse s = _parse_ty (Lexing.from_string s) in
+  let fields = String.concat " " (List.init 20000 (fun _ -> "x : unit")) in
+  assert (parse ("fields (" ^ fields ^ ")") = Ty_fields (List.init 20000 (fun _ -> item)));
+  assert (parse "triples (x : unit , sums ())" = Ty_triples [Tag_x, Ty_unit, Ty_sums []]);
   let rec nest n t =
     if n = 0 then t else nest (n - 1) (Ty_sum (Tag_x, Ty_sums [Tag_x, t]))
   in
