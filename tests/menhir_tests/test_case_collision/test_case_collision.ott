@@ -1,8 +1,16 @@
+metavar comment ::= {{ ocaml string }} {{ lex-comment -- }}
+
+metavar op ::= {{ ocaml string }} {{ ocamllex ['-''+']+ }}
+
 indexvar index, i ::=
   {{ rocq nat }}
   {{ ocaml int }}
 
 grammar
+
+line :: 'line_' ::= {{ menhir-start }}
+  | comment :: :: comment
+  | op      :: :: op
 
 tag, T, _d, _ott_k :: 'tag_' ::=
   {{ pp-params (_d'0 ^^ string "x") }}
