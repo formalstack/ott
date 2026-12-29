@@ -18,6 +18,7 @@ MAIN            := main
 
 all: $(ROOT)_ast.ml $(ROOT)_parser.mly $(ROOT)_parser_pp.ml $(ROOT)_lexer.mll main.ml
 	$(OCAMLBUILD) $(MAIN).byte
+	OCAMLRUNPARAM=l=32768 ./$(MAIN).byte
 
 
 pdf: $(ROOT)_quotiented.pdf $(ROOT)_unquotiented.pdf
